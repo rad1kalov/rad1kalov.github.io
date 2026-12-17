@@ -1,64 +1,157 @@
-(() => {
-  "use strict";
+/**
+ * rad1kalov.github.io — Interactive micro-interactions & clipboard management
+ * - Discord copy to clipboard with modern async API & legacy execCommand fallback
+ * - Debounced floating toast notification & button state transition
+ * - Card mouse-tracking spotlight interaction (60fps requestAnimationFrame)
+ * - Accessibility: respects prefers-reduced-motion
+ */
 
-  const toast = document.getElementById("toast");
-  const copyBtn = document.getElementById("btn-discord-copy");
-  const card = document.querySelector(".card");
-  let toastTimer, btnTimer;
+(function () {
+  'use strict';
 
-  function showToast(message, isError = false) {
-    if (!toast) return;
-    toast.textContent = message;
-    toast.classList.toggle("is-error", isError);
-    toast.classList.add("is-visible");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 2200);
-  }
+  // --------------------------------------------------------------------------
+  // Discord Copy to Clipboard with Debounced Toast Feedback
+  // --------------------------------------------------------------------------
+  const DISCORD_TAG = 'rad1kalov';
+  const DEFAULT_DISCORD_LABEL = 'Скопировать Discord тег: rad1kalov';
+  const FEEDBACK_DURATION_MS = 2000;
 
-  async function copyText(text) {
+  let toastTimer = null;
+
+  async function copyTextToClipboard(text) {
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
-    // Fallback for non-secure contexts / older browsers
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:-100px;opacity:0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    if (!ok) throw new Error("copy failed");
-  }
-
-  if (copyBtn) {
-    copyBtn.addEventListener("click", async () => {
-      const value = copyBtn.dataset.clipboard;
       try {
-        await copyText(value);
-        copyBtn.classList.add("is-copied");
-        showToast(`Discord скопирован: ${value}`);
-        clearTimeout(btnTimer);
-        btnTimer = setTimeout(() => copyBtn.classList.remove("is-copied"), 1800);
-      } catch {
-        showToast(`Не удалось скопировать. Ник: ${value}`, true);
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (err) {
+        // Modern API rejected (e.g. permission denied or document not focused) -> proceed to legacy fallback
       }
+    }
+
+    // Fallback for sandboxed environments or non-HTTPS origins
+    const textArea = document.createElement('textarea');
+    textArea.value = text;
+    textArea.setAttribute('readonly', '');
+    textArea.style.position = 'fixed';
+    textArea.style.left = '-9999px';
+    textArea.style.top = '0';
+    textArea.style.opacity = '0';
+    document.body.appendChild(textArea);
+    textArea.select();
+
+    try {
+      const successful = document.execCommand('copy');
+      textArea.remove();
+      return successful;
+    } catch (err) {
+      if (textArea.parentNode) {
+        textArea.parentNode.removeChild(textArea);
+      }
+      throw err;
+    }
+  }
+
+  function handleDiscordCopy(button) {
+    if (!button) return;
+
+    const toast = document.getElementById('toast');
+
+    copyTextToClipboard(DISCORD_TAG)
+      .then(() => {
+        // Clear previous timeout if user clicks rapidly
+        if (toastTimer) {
+          clearTimeout(toastTimer);
+          toastTimer = null;
+        }
+
+        // Apply active feedback classes
+        button.classList.add('copied');
+        button.setAttribute('aria-label', 'Скопировано: rad1kalov');
+
+        if (toast) {
+          toast.textContent = 'Скопировано: rad1kalov';
+          toast.classList.add('visible');
+        }
+
+        // Restore original UI state after configured duration (~2000ms)
+        toastTimer = setTimeout(() => {
+          button.classList.remove('copied');
+          button.setAttribute('aria-label', DEFAULT_DISCORD_LABEL);
+          if (toast) {
+            toast.classList.remove('visible');
+          }
+          toastTimer = null;
+        }, FEEDBACK_DURATION_MS);
+      })
+      .catch((err) => {
+        console.warn('Clipboard copy failed:', err);
+        button.classList.remove('copied');
+        button.setAttribute('aria-label', DEFAULT_DISCORD_LABEL);
+        // Show fallback information in toast if available
+        if (toast) {
+          toast.textContent = 'Discord тег: rad1kalov';
+          toast.classList.add('visible');
+          if (toastTimer) {
+            clearTimeout(toastTimer);
+          }
+          toastTimer = setTimeout(() => {
+            toast.classList.remove('visible');
+            toastTimer = null;
+          }, FEEDBACK_DURATION_MS);
+        }
+      });
+  }
+
+  // --------------------------------------------------------------------------
+  // Interactive Spotlight Micro-Interaction
+  // --------------------------------------------------------------------------
+  function initCardSpotlight() {
+    const card = document.querySelector('.card');
+    if (!card) return;
+
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (prefersReducedMotion.matches) return;
+
+    let rafId = null;
+
+    card.addEventListener('pointermove', (event) => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+
+      rafId = requestAnimationFrame(() => {
+        const rect = card.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        card.style.setProperty('--mouse-x', `${x}px`);
+        card.style.setProperty('--mouse-y', `${y}px`);
+      });
+    });
+
+    card.addEventListener('pointerleave', () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+      card.style.removeProperty('--mouse-x');
+      card.style.removeProperty('--mouse-y');
     });
   }
 
-  // Light that follows the pointer (skipped on touch and for reduced motion)
-  const canHover = window.matchMedia("(hover: hover)").matches;
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (card && canHover && !reduce) {
-    card.addEventListener("pointermove", (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
-      card.style.setProperty("--my", `${e.clientY - r.top}px`);
-    });
-    card.addEventListener("pointerleave", () => {
-      card.style.setProperty("--mx", "50%");
-      card.style.setProperty("--my", "0%");
-    });
+  // --------------------------------------------------------------------------
+  // Initialization
+  // --------------------------------------------------------------------------
+  function init() {
+    const discordBtn = document.getElementById('btn-discord-copy');
+    if (discordBtn) {
+      discordBtn.addEventListener('click', () => handleDiscordCopy(discordBtn));
+    }
+
+    initCardSpotlight();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
   }
 })();
