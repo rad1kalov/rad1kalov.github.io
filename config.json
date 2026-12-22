@@ -24,5 +24,6 @@
     "enableCursorTrail": true,
     "crtEffect": true,
     "vignette": true,
-    "clickSparks": true
+    "clickSparks": true,
+    "newYear": true
 }
