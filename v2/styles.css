@@ -1944,6 +1944,30 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  .glow-orb,
+  .cursor-glow,
+  .status-pulse::after {
+    animation: none;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .glow-orb {
+    filter: blur(80px);
+  }
+
+  .cursor-glow {
+    display: none;
+  }
+
+  .glass-panel,
+  .mobile-drawer,
+  .preview-badge,
+  .portfolio-preview {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @keyframes fadeInCard {

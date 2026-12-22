@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
  */
 function initCursorGlow() {
   const cursorGlow = document.getElementById('cursorGlow');
-  if (!cursorGlow || window.matchMedia('(pointer: coarse)').matches) return;
+  if (!cursorGlow || window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
   let mouseX = window.innerWidth / 2;
   let mouseY = window.innerHeight / 2;
@@ -212,13 +212,18 @@ function initHeaderScroll() {
   const header = document.getElementById('header');
   if (!header) return;
 
+  let scrollRaf = null;
   window.addEventListener('scroll', () => {
-    if (window.scrollY > 40) {
-      header.style.background = 'rgba(7, 8, 13, 0.9)';
-      header.style.borderBottomColor = 'rgba(255, 255, 255, 0.1)';
-    } else {
-      header.style.background = 'rgba(7, 8, 13, 0.75)';
-      header.style.borderBottomColor = 'rgba(255, 255, 255, 0.06)';
-    }
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      if (window.scrollY > 40) {
+        header.style.background = 'rgba(7, 8, 13, 0.9)';
+        header.style.borderBottomColor = 'rgba(255, 255, 255, 0.1)';
+      } else {
+        header.style.background = 'rgba(7, 8, 13, 0.75)';
+        header.style.borderBottomColor = 'rgba(255, 255, 255, 0.06)';
+      }
+      scrollRaf = null;
+    });
   }, { passive: true });
 }

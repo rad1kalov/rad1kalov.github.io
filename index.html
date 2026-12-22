@@ -205,6 +205,11 @@
             .garland-bulb, .holiday-present { animation: none; }
         }
 
+        @media (hover: none) and (pointer: coarse), (prefers-reduced-motion: reduce) {
+            .card { backdrop-filter: none; -webkit-backdrop-filter: none; }
+            .crt-overlay { opacity: 0.35; }
+        }
+
         /* Отключение кастомного курсора на мобилках */
         @media (hover: none) and (pointer: coarse) {
             body { cursor: auto; }
@@ -273,8 +278,10 @@
     <script>
         let CFG = {};
         let lanyardWs = null;
+        let lanyardHeartbeat = null;
         let typeWriterTimeout, titleInterval;
         let isPlaying = false;
+        let pageIsVisible = !document.hidden;
         
         let sparks = [];
         let chromaHue = 0;
@@ -286,6 +293,7 @@
         let cardSnowWidth = 0;
         let cardSnowHeight = 0;
         let cardSnowRadius = 20;
+        let lastHeavyFrame = 0;
 
         const mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2, rawX: window.innerWidth / 2, rawY: window.innerHeight / 2 };
         const trailPos = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
@@ -661,7 +669,12 @@
             cardRot.targetY = Math.max(-maxA, Math.min(maxA, tiltY));
         }
 
-        function animLoop() {
+        function animLoop(timestamp = performance.now()) {
+            if (!pageIsVisible) {
+                requestAnimationFrame(animLoop);
+                return;
+            }
+
             mouse.x += (mouse.rawX - mouse.x) * 0.15;
             mouse.y += (mouse.rawY - mouse.y) * 0.15;
             trailPos.x += (mouse.rawX - trailPos.x) * 0.2;
@@ -672,25 +685,40 @@
             cardRot.currentX += (cardRot.targetX - cardRot.currentX) * smooth;
             cardRot.currentY += (cardRot.targetY - cardRot.currentY) * smooth;
             card.style.transform = `rotateX(${cardRot.currentX.toFixed(2)}deg) rotateY(${cardRot.currentY.toFixed(2)}deg)`;
-            renderCardSnow(performance.now());
 
-            if (CFG.chromaMode) {
-                chromaHue = (chromaHue + 0.5) % 360;
-                document.documentElement.style.setProperty('--theme-color', `hsl(${chromaHue}, 100%, 50%)`);
+            const frameInterval = reducedMotion ? 100 : (window.matchMedia('(hover: none)').matches ? 50 : 33);
+            if (timestamp - lastHeavyFrame >= frameInterval) {
+                lastHeavyFrame = timestamp;
+                renderCardSnow(timestamp);
+
+                if (CFG.chromaMode) {
+                    chromaHue = (chromaHue + 1.5) % 360;
+                    document.documentElement.style.setProperty('--theme-color', `hsl(${chromaHue}, 100%, 50%)`);
+                }
+
+                renderCanvas();
             }
-
-            renderCanvas();
             requestAnimationFrame(animLoop);
         }
         requestAnimationFrame(animLoop);
 
+        document.addEventListener('visibilitychange', () => {
+            pageIsVisible = !document.hidden;
+        });
+
         function connectLanyard(userId) {
             if (lanyardWs) lanyardWs.close();
+            if (lanyardHeartbeat) clearInterval(lanyardHeartbeat);
             lanyardWs = new WebSocket("wss://api.lanyard.rest/socket");
             lanyardWs.onmessage = (event) => {
                 const data = JSON.parse(event.data);
                 if (data.op === 1) {
-                    setInterval(() => lanyardWs.send(JSON.stringify({ op: 3 })), data.d.heartbeat_interval);
+                    if (lanyardHeartbeat) clearInterval(lanyardHeartbeat);
+                    lanyardHeartbeat = setInterval(() => {
+                        if (lanyardWs.readyState === WebSocket.OPEN) {
+                            lanyardWs.send(JSON.stringify({ op: 3 }));
+                        }
+                    }, data.d.heartbeat_interval);
                     lanyardWs.send(JSON.stringify({ op: 2, d: { subscribe_to_id: userId } }));
                 }
                 if (data.t === "INIT_STATE" || data.t === "PRESENCE_UPDATE") updatePresence(data.d);
