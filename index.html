@@ -216,6 +216,18 @@
             .cursor-dot, .cursor-trail { display: none !important; }
             .links a, .play-btn { cursor: pointer; }
         }
+        #enter-screen { border: 0; font: inherit; }
+        #volume { width: 65px; accent-color: var(--theme-color); cursor: pointer; }
+        .song-title { min-width: 0; flex: 1; }
+        .container { height: 100dvh; overflow: hidden auto; align-items: safe center; }
+        .card { box-sizing: border-box; max-width: calc(100vw - 28px); }
+        @media (max-width: 420px) { .card { padding: 26px 18px; } }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+            #cursor-dot, #cursor-trail { display: none !important; }
+            body { cursor: auto; }
+            .links a, .play-btn { cursor: pointer; }
+        }
     </style>
 </head>
 <body>
@@ -240,18 +252,18 @@
     <div class="cursor-dot" id="cursor-dot"></div>
     <div class="cursor-trail" id="cursor-trail"></div>
 
-    <div id="enter-screen" onclick="enterSite()">
+    <button id="enter-screen" disabled>
         <span id="enter-text">[ Click to enter ]</span>
-    </div>
+    </button>
 
     <div class="crt-overlay" id="crt-overlay"></div>
     <div class="vignette" id="vignette"></div>
-    <audio id="bg-audio" loop></audio>
+    <audio id="bg-audio" preload="none" loop></audio>
 
-    <div class="container" id="container">
+    <div class="container" id="container" inert>
         <div class="card" id="card">
             <div class="avatar-box">
-                <img id="avatar" src="" alt="Avatar" class="avatar">
+                <img id="avatar" src="avatar.png" alt="Avatar" class="avatar">
                 <div class="status-dot" id="discord-status-dot"></div>
             </div>
             
@@ -268,8 +280,9 @@
             </div>
             
             <div class="player">
-                <button class="play-btn" id="play-pause">⏸</button>
+                <button class="play-btn" id="play-pause" aria-label="Воспроизвести">▶</button>
                 <div class="song-title" id="song-title">Loading...</div>
+                <input id="volume" type="range" min="0" max="100" aria-label="Громкость">
             </div>
             <canvas class="card-snow-canvas" id="card-snow-canvas" aria-hidden="true"></canvas>
         </div>
@@ -280,8 +293,9 @@
         let lanyardWs = null;
         let lanyardHeartbeat = null;
         let typeWriterTimeout, titleInterval;
-        let isPlaying = false;
-        let pageIsVisible = !document.hidden;
+        const gate = document.getElementById('enter-screen');
+        const volume = document.getElementById('volume');
+        let entered = false;
         
         let sparks = [];
         let chromaHue = 0;
@@ -300,14 +314,19 @@
         const cardRot = { currentX: 0, currentY: 0, targetX: 0, targetY: 0 };
 
         async function loadConfig() {
+            gate.disabled = true;
             try {
                 const response = await fetch('config.json');
                 if (!response.ok) throw new Error("Config not found");
                 CFG = await response.json();
                 applyConfigToPage(CFG);
+                gate.addEventListener('click', enterSite, { once: true });
             } catch (e) { 
                 console.error("Ошибка загрузки config.json", e); 
-                document.getElementById('nickname').innerText = "Config Error";
+                document.getElementById('enter-text').textContent = 'Ошибка загрузки. Нажмите, чтобы повторить';
+                gate.addEventListener('click', loadConfig, { once: true });
+            } finally {
+                gate.disabled = false;
             }
         }
 
@@ -332,7 +351,7 @@
 
             clearInterval(titleInterval);
             let titleText = `UI&UX | ${c.nickname || "User"} | `;
-            if (c.scrollingTitle) {
+            if (c.scrollingTitle && !reducedMotion) {
                 titleInterval = setInterval(() => {
                     titleText = titleText.substring(1) + titleText[0];
                     document.title = titleText;
@@ -341,14 +360,14 @@
 
             const nickEl = document.getElementById('nickname');
             nickEl.innerText = c.nickname || "";
-            if (c.glitchName) nickEl.classList.add('glitch');
+            if (c.glitchName && !reducedMotion) nickEl.classList.add('glitch');
             else nickEl.classList.remove('glitch');
 
-            document.getElementById('avatar').src = c.avatar || "";
+            document.getElementById('avatar').src = c.avatar || "avatar.png";
             document.getElementById('song-title').innerText = c.songTitle || "";
             document.getElementById('enter-text').innerText = c.enterScreenText || "[ Click to enter ]";
             document.getElementById('link-tg').href = c.telegram || "#";
-            document.getElementById('link-ds').href = c.discord || "#";
+            document.getElementById('link-ds').href = /^https?:\/\//i.test(c.discord) ? c.discord : "https://discord.com/users/" + c.discordId;
 
             const root = document.documentElement;
             root.style.setProperty('--theme-color', c.themeColor || '#00ffcc');
@@ -357,18 +376,24 @@
             root.style.setProperty('--card-blur', (c.cardBlur ?? 16) + 'px');
             root.style.setProperty('--card-radius', (c.cardRadius ?? 20) + 'px');
             root.style.setProperty('--card-border', `rgba(255, 255, 255, ${c.cardBorderOpacity ?? 0.15})`);
-            if (c.newYear) resizeCardSnowCanvas();
+            if (c.newYear && !reducedMotion) resizeCardSnowCanvas();
 
             document.getElementById('crt-overlay').style.display = c.crtEffect ? 'block' : 'none';
             document.getElementById('vignette').style.display = c.vignette ? 'block' : 'none';
             document.getElementById('cursor-trail').style.display = c.enableCursorTrail ? 'block' : 'none';
 
             const audio = document.getElementById('bg-audio');
-            audio.volume = c.audioVolume ?? 0.5;
-            if (audio.src !== c.audioUrl && c.audioUrl) { audio.src = c.audioUrl; audio.load(); }
+            let level = c.audioVolume ?? 0.5;
+            try {
+                const saved = localStorage.getItem('playerVolume');
+                if (saved !== null && Number.isFinite(Number(saved))) level = Number(saved);
+            } catch {}
+            audio.volume = Math.max(0, Math.min(1, level));
+            volume.value = Math.round(audio.volume * 100);
+            if (audio.getAttribute("src") !== c.audioUrl && c.audioUrl) { audio.src = c.audioUrl; }
 
             document.getElementById('discord-status-dot').style.display = c.showDiscordStatus ? 'block' : 'none';
-            if (c.discordId) connectLanyard(c.discordId);
+            if (c.discordId && (c.showDiscordStatus || c.showDiscordActivity)) connectLanyard(c.discordId);
 
             startTypewriter(c.bioText || "", c.typewriterSpeed || 70);
             initBackground();
@@ -377,11 +402,12 @@
         function startTypewriter(text, speed) {
             clearTimeout(typeWriterTimeout);
             const el = document.getElementById('bio-text');
-            el.innerHTML = '';
+            if (reducedMotion) { el.textContent = text; return; }
+            el.textContent = '';
             let i = 0;
             function type() {
                 if (i < text.length) {
-                    el.innerHTML += text.charAt(i);
+                    el.textContent += text.charAt(i);
                     i++;
                     typeWriterTimeout = setTimeout(type, speed);
                 }
@@ -577,7 +603,7 @@
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
                 if (CFG.bgType === 'gradient') {
                     const grad = ctx.createRadialGradient(mouse.x, mouse.y, 10, mouse.x, mouse.y, canvas.width * 0.7);
-                    grad.addColorStop(0, hexToRgba(currentColor, 0.12));
+                    grad.addColorStop(0, CFG.chromaMode ? `hsla(${chromaHue}, 100%, 50%, 0.12)` : hexToRgba(currentColor, 0.12));
                     grad.addColorStop(1, '#050505');
                     ctx.fillStyle = grad;
                     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -593,7 +619,8 @@
                         if (p.y > canvas.height) p.y = 0;
                         ctx.beginPath();
                         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-                        ctx.fillStyle = hexToRgba(currentColor, p.alpha);
+                        ctx.globalAlpha = p.alpha;
+                        ctx.fillStyle = currentColor;
                         ctx.fill();
                     }
                 } else {
@@ -608,15 +635,17 @@
                     if(s.life <= 0) { sparks.splice(i, 1); continue; }
                     ctx.beginPath();
                     ctx.arc(s.x, s.y, 2, 0, Math.PI * 2);
-                    ctx.fillStyle = hexToRgba(s.color, s.life);
+                    ctx.globalAlpha = s.life;
+                    ctx.fillStyle = s.color;
                     ctx.fill();
                 }
             }
+            ctx.globalAlpha = 1;
             renderSnowfall();
         }
 
         window.addEventListener('click', (e) => {
-            if(!CFG.clickSparks || e.target.closest('#enter-screen')) return;
+            if(reducedMotion || !CFG.clickSparks || e.target.closest('#enter-screen')) return;
             const clickColor = CFG.chromaMode ? `hsl(${chromaHue}, 100%, 50%)` : (CFG.themeColor || '#00ffcc');
             for(let i=0; i<15; i++) {
                 sparks.push({
@@ -642,9 +671,13 @@
             }
         });
         card.addEventListener('pointerleave', () => { lastCardPointer = null; });
-        window.addEventListener('resize', () => {
-            if (CFG.newYear) resizeCardSnowCanvas();
-        });
+        if ('ResizeObserver' in window) {
+            new ResizeObserver(() => {
+                if (CFG.newYear && !reducedMotion) resizeCardSnowCanvas();
+            }).observe(card);
+        } else {
+            window.addEventListener('resize', resizeCardSnowCanvas);
+        }
 
         window.addEventListener('mousemove', (e) => {
             mouse.rawX = e.clientX; mouse.rawY = e.clientY;
@@ -659,7 +692,7 @@
         window.addEventListener('mouseleave', () => { cardRot.targetX = 0; cardRot.targetY = 0; });
 
         function handleOrientation(e) {
-            if (!e.beta || !e.gamma) return;
+            if (e.beta == null || e.gamma == null) return;
             
             const maxA = CFG.tiltMaxAngle || 15;
             let tiltX = (e.beta - 45) / 3; 
@@ -670,10 +703,6 @@
         }
 
         function animLoop(timestamp = performance.now()) {
-            if (!pageIsVisible) {
-                requestAnimationFrame(animLoop);
-                return;
-            }
 
             mouse.x += (mouse.rawX - mouse.x) * 0.15;
             mouse.y += (mouse.rawY - mouse.y) * 0.15;
@@ -686,7 +715,7 @@
             cardRot.currentY += (cardRot.targetY - cardRot.currentY) * smooth;
             card.style.transform = `rotateX(${cardRot.currentX.toFixed(2)}deg) rotateY(${cardRot.currentY.toFixed(2)}deg)`;
 
-            const frameInterval = reducedMotion ? 100 : (window.matchMedia('(hover: none)').matches ? 50 : 33);
+            const frameInterval = touchDevice.matches ? 50 : 33;
             if (timestamp - lastHeavyFrame >= frameInterval) {
                 lastHeavyFrame = timestamp;
                 renderCardSnow(timestamp);
@@ -698,18 +727,28 @@
 
                 renderCanvas();
             }
-            requestAnimationFrame(animLoop);
+            frameId = requestAnimationFrame(animLoop);
         }
-        requestAnimationFrame(animLoop);
-
-        document.addEventListener('visibilitychange', () => {
-            pageIsVisible = !document.hidden;
-        });
+        const touchDevice = window.matchMedia('(hover: none)');
+        let frameId;
+        function syncAnimation() {
+            cancelAnimationFrame(frameId);
+            lastCardSnowFrame = 0;
+            if (entered && !document.hidden && !reducedMotion) {
+                frameId = requestAnimationFrame(animLoop);
+            }
+        }
+        document.addEventListener('visibilitychange', syncAnimation);
 
         function connectLanyard(userId) {
             if (lanyardWs) lanyardWs.close();
             if (lanyardHeartbeat) clearInterval(lanyardHeartbeat);
             lanyardWs = new WebSocket("wss://api.lanyard.rest/socket");
+            lanyardWs.onclose = (event) => {
+                if (event.target !== lanyardWs) return;
+                clearInterval(lanyardHeartbeat);
+                updatePresence({ discord_status: 'offline' });
+            };
             lanyardWs.onmessage = (event) => {
                 const data = JSON.parse(event.data);
                 if (data.op === 1) {
@@ -747,8 +786,12 @@
             const screen = document.getElementById('enter-screen');
             screen.style.opacity = '0';
             setTimeout(() => screen.style.display = 'none', 400);
-            document.getElementById('bg-audio').play().catch(() => {});
-            isPlaying = true;
+            entered = true;
+            gate.disabled = true;
+            document.getElementById('container').inert = false;
+            syncAnimation();
+            startPlayback();
+            if (reducedMotion) return;
 
             if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
                 try {
@@ -766,12 +809,33 @@
 
         const audio = document.getElementById('bg-audio');
         const playBtn = document.getElementById('play-pause');
-        playBtn.addEventListener('click', () => {
-            if (isPlaying) { audio.pause(); playBtn.innerHTML = '▶'; }
-            else { audio.play(); playBtn.innerHTML = '⏸'; }
-            isPlaying = !isPlaying;
-        });
+        function syncPlayer() {
+            playBtn.textContent = audio.paused ? '▶' : '⏸';
+            playBtn.setAttribute('aria-label', audio.paused ? 'Воспроизвести' : 'Пауза');
+        }
 
+        async function startPlayback() {
+            try {
+                await audio.play();
+                document.getElementById('song-title').textContent = CFG.songTitle;
+            } catch (error) {
+                syncPlayer();
+                if (error.name !== 'AbortError') {
+                    document.getElementById('song-title').textContent = 'Нажмите ▶ для повтора';
+                }
+            }
+        }
+
+        audio.addEventListener('play', syncPlayer);
+        audio.addEventListener('pause', syncPlayer);
+        playBtn.addEventListener('click', () => audio.paused ? startPlayback() : audio.pause());
+        volume.addEventListener('input', () => { audio.volume = volume.valueAsNumber / 100; });
+        volume.addEventListener('change', () => {
+            try { localStorage.setItem('playerVolume', audio.volume); } catch {}
+        });
+        document.getElementById('avatar').addEventListener('error', event => {
+            event.target.src = 'avatar.png';
+        }, { once: true });
         loadConfig();
     </script>
 </body>
